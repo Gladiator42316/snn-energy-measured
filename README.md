@@ -31,7 +31,35 @@ Next: quantisation-aware training with INT8 weights and membrane potentials.
 
 ## Results
 
-Not yet. Nothing here is a result until the CSVs in `results/` come from the trained checkpoints. `--demo` runs only check the harness.
+### Step 2: weight quantisation (done 15 Dec 2026)
+
+Raw data: `ptq_weights.csv`, one row per T × seed × bit-width × layer.
+
+**Setup**
+- The trained SNNs from our study: 8 timestep counts (T = 2–60) × 3 seeds = 24 models.
+- Data: the DVS128 Gesture test split (264 samples).
+- Quantisation: per-channel symmetric weights, post-training, with no retraining.
+- Sanity check: FP32 accuracy reproduced the original training logs exactly for all 24 models.
+
+| Weights | Accuracy change (mean, min to max) | Firing-rate change per layer (mean, max) |
+|---|---|---|
+| INT8 | −0.4 pp (−1.9 to +1.1) | 0.14 %, 0.42 % |
+| INT6 | −1.0 pp (−3.4 to +1.9) | 0.52 %, 2.3 % |
+| INT4 | −17.1 pp (−48.9 to +6.1) | 2.8 %, 13.3 % |
+
+**What this shows so far**
+- INT8 weights barely move the firing rates. The energy model's inputs are essentially unchanged.
+- At 4 bits, accuracy collapses while firing rates move only a few percent. Firing rate alone is therefore a poor signal of quantisation damage.
+- Changes of ±1–2 pp are within the noise of 3 seeds and 264 test samples (1 sample = 0.38 pp).
+
+**Not yet done**
+- Quantising the membrane state (W8U8).
+- Quantisation-aware training.
+- Feeding these rates through the energy model.
+
+### Step 1: GPU energy
+
+Not yet measured. It needs a GPU run, and nothing is reported here until `energy_raw.csv` comes from the trained models.
 
 ## Known limits
 
@@ -42,9 +70,9 @@ Not yet. Nothing here is a result until the CSVs in `results/` come from the tra
 ## Run
 
 ```
-pip install pynvml spikingjelly scipy
+pip install pynvml scipy spikingjelly==0.0.0.0.14   # version the models were trained with
 python measure_energy.py --demo
-python measure_energy.py --ckpt-dir <runs dir>
+python measure_energy.py --pipeline <pipeline dir> --runs <runs dir> --cache <binned_cache dir>
 python ptq_snn.py --demo
-python ptq_snn.py --T 2 5 10 12 16 20
+python ptq_snn.py --pipeline <pipeline dir> --runs <runs dir> --cache <binned_cache dir> --T 2 5 10 12 16 20 40 60 --seeds 0 1 2 --bits 8 6 4
 ```

@@ -2,10 +2,10 @@
 
 Question: does the proxy's SNN-vs-CNN energy ordering show up in real GPU energy?
 Usage on Colab (T4):
-    !pip -q install pynvml spikingjelly
+    !pip -q install pynvml spikingjelly==0.0.0.0.14
     !python measure_energy.py --demo            # harness check only (stand-in models, NOT a result)
-    !python measure_energy.py --ckpt-dir /content/drive/MyDrive/snn_dvs128_state/runs
-Writes results/energy_raw.csv and prints a median summary.
+    !python measure_energy.py --pipeline <snn_pipeline dir> --runs <runs dir> --cache <binned_cache dir>
+Writes energy_raw.csv and prints a median summary. Needs spikingjelly==0.0.0.0.14 (the version the models were trained with).
 """
 import argparse, csv, os, platform, random, statistics as st, threading, time
 import torch, torch.nn as nn, pynvml as nv
@@ -37,15 +37,20 @@ def window(h, mode, fn, secs):
     else: j = (nv.nvmlDeviceGetTotalEnergyConsumption(h) - e0) / 1000
     return j, dt, n
 
-# ---------- models: wire these to snn_pipeline ----------
-def build(kind, T):
-    """Return (model, input) on CUDA in eval mode. EDIT to use your repo's model factory."""
-    # e.g. from src.models import make_model; m = make_model(kind, T=T, width=1)
-    raise NotImplementedError("Wire build() to snn_pipeline's model constructors and checkpoints.")
+# ---------- snn_pipeline wiring (imported from a local copy; the pipeline itself is not in this repo) ----------
+ARGS = None
 
-def sample(kind, T):
-    """One real DVS128 test sample. EDIT to read your binned cache (e.g. binned_cache/T{T}_test.pt)."""
-    raise NotImplementedError
+def build(kind, T):
+    """Trained model + one real test sample, on CUDA. SNN runs as the pipeline's stateless SNNInfer
+    (same arithmetic as eval-mode LIF; the version the paper's latency study timed); CNN-F as CNNF."""
+    import sys; sys.path.insert(0, ARGS.pipeline); from src.models import build as mk
+    tag = f"snn_T{T}_s{ARGS.seed}_w1" if kind == "snn" else f"cnnf_T1_s{ARGS.seed}_w1"
+    m = mk("snninfer" if kind == "snn" else "cnnf")
+    m.load_state_dict(torch.load(os.path.join(ARGS.runs, tag + ".pt"), map_location="cpu", weights_only=False)["model"], strict=False)
+    rec = torch.load(os.path.join(ARGS.cache, f"T{1 if kind == 'cnnf' else T}_test.pt"), weights_only=False)
+    x = rec["X"][ARGS.sample].float()                                   # [T,2,64,64]
+    x = x[0].unsqueeze(0) if kind == "cnnf" else x.unsqueeze(1)         # CNN-F: [1,2,64,64]; SNN: [T,1,2,64,64]
+    return m.cuda().eval(), x.cuda()
 
 def demo_build(kind, T):  # stand-ins to test the harness ONLY
     from spikingjelly.activation_based import neuron, layer, functional
@@ -67,10 +72,13 @@ def runner(kind, m, x):
 # ---------- main ----------
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--demo", action="store_true"); p.add_argument("--ckpt-dir", default="")
+    global ARGS
+    p.add_argument("--demo", action="store_true"); p.add_argument("--pipeline", default="snn_pipeline")
+    p.add_argument("--runs", default="runs"); p.add_argument("--cache", default="binned_cache")
+    p.add_argument("--seed", type=int, default=0); p.add_argument("--sample", type=int, default=0)
     p.add_argument("--configs", default="snn:5,snn:20,cnnf:1"); p.add_argument("--secs", type=float, default=20)
     p.add_argument("--warm", type=float, default=3); p.add_argument("--repeats", type=int, default=3)
-    p.add_argument("--out", default="results/energy_raw.csv"); a = p.parse_args()
+    p.add_argument("--out", default="energy_raw.csv"); a = ARGS = p.parse_args()
     torch.backends.cudnn.benchmark = True; h, mode = gpu_handle(); mk = demo_build if a.demo else build
     cfgs = [(k, int(t)) for k, t in (c.split(":") for c in a.configs.split(","))]
     meta = dict(gpu=nv.nvmlDeviceGetName(h), driver=nv.nvmlSystemGetDriverVersion(), torch=torch.__version__,

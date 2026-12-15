@@ -4,5 +4,5 @@
 !README.md
 !measure_energy.py
 !ptq_snn.py
-!results/
-!results/*.csv
+!ptq_weights.csv
+!energy_raw.csv
